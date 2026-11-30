@@ -1,7 +1,7 @@
 """Saved premium exam drafts, scoped by owner and guarded by a revision number.
 
-The store holds only the composition (ordered problem references and output
-settings), never problem content: exports still resolve problems at generation
+The store holds only the composition (ordered problem references, this exam's
+answers and output settings), never problem content: exports still resolve problems at generation
 time. It has no web/local dependency so the local app (owner "local") and a
 future web server (owner = account id) can share it. Another owner's exam is
 indistinguishable from a missing one.
@@ -26,6 +26,13 @@ MAX_ITEMS = 500  # Same bound as app.main.MAX_EXPORT_PROBLEMS.
 class ExamItem(BaseModel):
     id: int = Field(ge=1)
     label: str = Field(default="", max_length=200)
+    # This exam's answer; None means the problem's own answer.
+    answer: str | None = Field(default=None, max_length=50)
+
+    @field_validator("answer")
+    @classmethod
+    def _answer(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
 
 
 class ExamDraft(BaseModel):

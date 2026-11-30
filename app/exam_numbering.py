@@ -146,6 +146,7 @@ def prepare_export_problems(
     start_number: int = 1,
     *,
     confirm_duplicate_numbers: bool = False,
+    answer_overrides: dict[int, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Validate and deep-copy an ordered premium selection for both writers/preview.
 
@@ -200,5 +201,8 @@ def prepare_export_problems(
             problem["title"] = re.sub(r"\s*#\s*" + re.escape(original) + r"\s*$", "", problem["title"])
         if numbering_mode == "sequential":
             problem["number"] = str(start_number + offset)
+        # A per-exam answer replaces the bank answer in this snapshot only.
+        if answer_overrides and problem.get("id") in answer_overrides:
+            problem["answer"] = answer_overrides[problem["id"]]
         problem["_numbering_prepared"] = True
     return result

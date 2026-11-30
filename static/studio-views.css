@@ -259,3 +259,31 @@ body.studio-ready .app-shell { background: #fff; }
   .exam-list-row { flex-direction: column; align-items: stretch; }
   .exam-list-actions button { flex: 1; }
 }
+
+/* 시험지 보기: 고르기·이동·바뀐 번호·시험지별 정답 (시안 B 1차) */
+.studio-paper-bar { display: none; }
+.studio-ready[data-studio-view="paper"] .studio-paper-bar:not([hidden]) { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 28px; border-bottom: 1px solid var(--line); background: #fff; }
+.studio-paper-bar-number { min-width: 44px; padding: 4px 8px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 14px; text-align: center; font-variant-numeric: tabular-nums; }
+.studio-paper-bar-source { flex: 0 1 260px; min-width: 0; overflow: hidden; color: #39445a; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; }
+.studio-paper-bar button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 44px; padding: 0 10px; border: 1px solid #8a94a6; border-radius: 10px; background: #fff; color: #39445a; font-size: 14px; font-weight: 700; }
+.studio-paper-bar button:disabled { border-color: #d9deea; background: #f7f8fb; color: #8a94a6; }
+.studio-paper-bar svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.studio-paper-bar .studio-paper-bar-remove { border-color: transparent; }
+.studio-paper-bar-position { display: inline-flex; align-items: center; gap: 6px; color: #39445a; font-size: 13px; font-weight: 700; }
+.studio-paper-bar-position input { width: 64px; min-height: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+.studio-document-question { position: relative; padding: 6px 10px; margin-left: -10px; margin-right: -10px; border-radius: 6px; cursor: pointer; }
+.studio-document-question:hover { box-shadow: 0 0 0 1px #8a94a6; }
+.studio-document-question.is-selected { box-shadow: 0 0 0 2px var(--accent); background: #f8faff; }
+.studio-document-question:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.studio-change-chip { display: inline-block; margin-bottom: 4px; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong); font-family: "Pretendard", "Noto Sans KR", sans-serif; font-size: 11px; font-weight: 700; }
+.studio-document-question.is-moved .studio-change-chip { background: var(--accent); color: #fff; }
+.studio-answers-heading { margin: 0 0 4px; font-size: 15px; }
+.studio-answers-note { margin: 0 0 12px; color: #5d6880; font-size: 12px; }
+.studio-answer-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 14px; margin: 0; padding: 0; list-style: none; }
+.studio-answer-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px 8px; padding: 4px 6px; border-radius: 8px; }
+.studio-answer-row.is-changed { box-shadow: inset 2px 0 0 var(--accent); background: var(--accent-soft); }
+.studio-answer-row.is-empty input { border-color: #b9892f; background: #fffaf0; }
+.studio-answer-number { font-weight: 800; font-variant-numeric: tabular-nums; }
+.studio-answer-row input { min-height: 36px; padding: 0 8px; }
+.studio-answer-origin, .studio-answer-explanation { grid-column: 2; color: #5d6880; font-size: 11px; }
+.studio-paper-bar:has(#studioPaperRemove:disabled) .studio-paper-bar-number { background: #edf0f6; color: #5d6880; }

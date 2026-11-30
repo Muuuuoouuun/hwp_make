@@ -193,6 +193,9 @@ class ExportPayload(BaseModel):
     numbering_mode: Literal["preserve", "sequential"] = "preserve"
     start_number: int = Field(default=1, ge=1, le=999, strict=True)
     confirm_duplicate_numbers: bool = False
+    # Premium only: this exam's answers by problem id; the stored problem is unchanged.
+    answer_overrides: dict[int, Annotated[str, Field(min_length=1, max_length=50)]] = Field(
+        default_factory=dict, max_length=MAX_EXPORT_PROBLEMS)
 
 
 def _decode_upload(data_base64: str) -> bytes:
@@ -283,6 +286,7 @@ def _export_problems(payload: ExportPayload, request: Request | None = None) -> 
         payload.numbering_mode != "preserve"
         or payload.start_number != 1
         or payload.confirm_duplicate_numbers
+        or payload.answer_overrides
     ):
         raise HTTPException(status_code=422, detail={
             "code": "premium_workspace_required",
@@ -290,6 +294,11 @@ def _export_problems(payload: ExportPayload, request: Request | None = None) -> 
         })
     if payload.workspace == "premium":
         _LOCAL_AUTH.require_user(request)
+    if set(payload.answer_overrides) - set(payload.ids):
+        raise HTTPException(status_code=422, detail={
+            "code": "answer_override_unknown",
+            "message": "시험지에 없는 문항의 정답이 들어 있습니다. 시험지를 다시 열어 주세요.",
+        })
     problems = _selected_problems_or_409(payload.ids)
     if payload.workspace == "basic":
         return problems
@@ -299,6 +308,7 @@ def _export_problems(payload: ExportPayload, request: Request | None = None) -> 
             payload.numbering_mode,
             payload.start_number,
             confirm_duplicate_numbers=payload.confirm_duplicate_numbers,
+            answer_overrides=payload.answer_overrides,
         )
     except exam_numbering.NumberingError as exc:
         raise HTTPException(status_code=422, detail=exc.detail) from exc

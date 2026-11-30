@@ -7,7 +7,11 @@ const DEFAULT_TITLE = "새 시험지";
 export function pickDraft(source) {
   return {
     title: String(source.title || "").trim().slice(0, 300) || DEFAULT_TITLE,
-    items: (source.items || []).map(({ id, label }) => ({ id, label: String(label || "").slice(0, 200) })),
+    items: (source.items || []).map(({ id, label, answer }) => {
+      const item = { id, label: String(label || "").slice(0, 200) };
+      if (answer) item.answer = String(answer).slice(0, 50);
+      return item;
+    }),
     numbering_mode: source.numbering_mode,
     start_number: source.start_number,
     template_key: source.template_key,

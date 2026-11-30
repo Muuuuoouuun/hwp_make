@@ -217,7 +217,27 @@ def run() -> None:
             assert "27번 참조" in text, text
         assert storage.get_problems_by_ids(base["ids"]) == originals
 
-    print("PREMIUM_API_OK: routes, real session, anonymous boundary, numbering, real HWPX/DOCX, preview parity, source preservation, unsupported inputs")
+        # Per-exam answers replace the bank answer in the output only.
+        overridden = {**base, "workspace": "premium", "numbering_mode": "sequential",
+                      "answer_overrides": {str(second["id"]): "⑤"}}
+        for extension in ("hwpx", "docx"):
+            response = client.post("/api/export", json={**overridden, "format": extension})
+            check_response(response, 200)
+            text = document_text(response.content, extension)
+            assert "1. 정답 ⑤" in text and "2. 정답 ①" in text, text
+            assert "1. ⑤ 2. ①" in text, text
+        assert storage.get_problems_by_ids(base["ids"]) == originals, "Answer override changed the stored problem"
+        for endpoint in ("/api/preview", "/api/export"):
+            response = client.post(endpoint, json={**base, "answer_overrides": {str(second["id"]): "⑤"}})
+            check_response(response, 422)
+            assert response.json()["detail"]["code"] == "premium_workspace_required"
+            response = client.post(endpoint, json={**overridden, "answer_overrides": {"9999999": "⑤"}})
+            check_response(response, 422)
+            assert response.json()["detail"]["code"] == "answer_override_unknown"
+            check_response(client.post(endpoint, json={**overridden, "answer_overrides": {str(second["id"]): ""}}), 422)
+            check_response(client.post(endpoint, json={**overridden, "answer_overrides": {str(second["id"]): "x" * 51}}), 422)
+
+    print("PREMIUM_API_OK: routes, real session, anonymous boundary, numbering, real HWPX/DOCX, preview parity, source preservation, unsupported inputs, per-exam answers")
 
 
 if __name__ == "__main__":

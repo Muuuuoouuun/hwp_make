@@ -12,6 +12,8 @@ const path = require("node:path");
     start_number: 1, template_key: "basic", format: "hwpx", include_answer_sheet: 0 };
   assert.deepEqual(pickDraft(base), { title: "새 시험지", items: [{ id: 27, label: "원본 27" }], numbering_mode: "sequential",
     start_number: 1, template_key: "basic", format: "hwpx", include_answer_sheet: false });
+  assert.deepEqual(pickDraft({ ...base, items: [{ id: 1, label: "a", answer: "④" }, { id: 2, answer: null }] }).items,
+    [{ id: 1, label: "a", answer: "④" }, { id: 2, label: "" }], "per-exam answers are kept; empty ones are dropped so saved copies compare equal");
 
   let draft = { ...base };
   let revision = 0;

@@ -1,7 +1,7 @@
 import { initSimpleHelp } from "./simple-help.js";
 
-import { createStudioViews } from "./studio-views.js?v=1";
-import { createExamSync, renderExamList } from "./premium-exams.js?v=1";
+import { createStudioViews } from "./studio-views.js?v=3";
+import { createExamSync, renderExamList } from "./premium-exams.js?v=2";
 
 const DEFAULT_EXPORT_TITLE = "새 시험지";
 // 간단 변환이 인식 문항으로 HWPX를 만들 때 쓰는 서식(비 PDF 변환과 PDF 폴백이 함께 쓴다).
@@ -1570,7 +1570,8 @@ function restoreBasket() {
     if (Array.isArray(parsed)) {
       return parsed
         .filter((entry) => entry && typeof entry.id === "number")
-        .map((entry) => ({ id: entry.id, label: String(entry.label || `#${entry.id}`) }));
+        .map((entry) => ({ id: entry.id, label: String(entry.label || `#${entry.id}`),
+          ...(typeof entry.answer === "string" && entry.answer ? { answer: entry.answer.slice(0, 50) } : {}) }));
     }
   } catch {
     // 손상된 저장값은 무시한다.
@@ -1635,7 +1636,8 @@ function numberingPayload({ basic = false } = {}) {
   if (state.numberingMode === "preserve" && duplicateOriginalNumbers().length && !els.confirmDuplicateNumbers.checked) {
     throw new Error("중복 원번호를 확인하고 확인란을 선택하거나 자동 번호를 사용하세요.");
   }
-  return { workspace: "premium", numbering_mode: state.numberingMode, start_number: state.numberingMode === "preserve" ? 1 : state.startNumber, confirm_duplicate_numbers: state.numberingMode === "preserve" && els.confirmDuplicateNumbers.checked };
+  const answers = Object.fromEntries(state.basket.filter((entry) => entry.answer).map((entry) => [entry.id, entry.answer]));
+  return { workspace: "premium", numbering_mode: state.numberingMode, start_number: state.numberingMode === "preserve" ? 1 : state.startNumber, confirm_duplicate_numbers: state.numberingMode === "preserve" && els.confirmDuplicateNumbers.checked, answer_overrides: answers };
 }
 
 function changeNumbering() {
@@ -4894,7 +4896,7 @@ function examDraft() {
   if (sequential && !validStart) return null;
   return {
     title: els.exportTitle.value,
-    items: state.basket.map(({ id, label }) => ({ id, label })),
+    items: state.basket.map(({ id, label, answer }) => (answer ? { id, label, answer } : { id, label })),
     numbering_mode: sequential ? "sequential" : "preserve",
     start_number: validStart ? state.startNumber : 1,
     template_key: els.exportTemplate.value || "basic",
@@ -4950,7 +4952,7 @@ async function openSavedExam(id, { force = false, exam = null } = {}) {
   try {
     const loaded = exam || await api(`/api/exams/${encodeURIComponent(id)}`);
     examSync.reset();
-    state.basket = loaded.items.map(({ id: problemId, label }) => ({ id: problemId, label: label || `#${problemId}` }));
+    state.basket = loaded.items.map(({ id: problemId, label, answer }) => ({ id: problemId, label: label || `#${problemId}`, ...(answer ? { answer } : {}) }));
     state.activeId = null;
     // Re-entering from the simple screen's file then starts a new exam instead of overwriting this one.
     state.editorSourceFile = null;
@@ -5032,7 +5034,9 @@ async function keepExamAsCopy() {
 
 const studioViews = createStudioViews({ state, els, selectProblem, resolveBasketProblem,
   outputNumber, numberMapping, flushActiveDraft, openModal, closeModal, setSideMode,
-  currentExportTemplate, updatePaperCanvasSize, fitPreviewToStage, toast });
+  currentExportTemplate, updatePaperCanvasSize, fitPreviewToStage, toast,
+  moveBasketItem, persistBasket,
+  removeBasketEntry: (id) => { removeFromBasket(id); renderList(); renderBasket(); } });
 
 (async function init() {
   // Every route starts with only file input. Login, old mode values, and saved

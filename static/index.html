@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>HWPX 변환 · HWP Make</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232f56c7'/%3E%3Cpath d='M4 5h8M4 8h8M4 11h5' stroke='white' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E" />
-    <link rel="stylesheet" href="/static/styles.css?v=33" />
-    <link rel="stylesheet" href="/static/studio-views.css?v=2" />
+    <link rel="stylesheet" href="/static/styles.css?v=34" />
+    <link rel="stylesheet" href="/static/studio-views.css?v=4" />
   </head>
   <body class="simple-converter-mode" data-workspace-stage="input">
     <main id="simpleConverter" class="simple-converter" aria-labelledby="simpleConverterTitle">
@@ -410,6 +410,15 @@
             </fieldset>
           </div>
           <div id="layoutPlanWarnings" class="layout-plan-warnings hidden" role="note" aria-live="polite"></div>
+          <div id="studioPaperBar" class="studio-paper-bar" role="toolbar" aria-label="선택한 문항 도구" hidden>
+            <strong id="studioPaperBarNumber" class="studio-paper-bar-number"></strong>
+            <span id="studioPaperBarSource" class="studio-paper-bar-source"></span>
+            <button id="studioPaperUp" type="button" aria-label="선택한 문항 위로 이동" title="위로 (Alt+↑)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M10 16V4M5 9l5-5 5 5"/></svg></button>
+            <button id="studioPaperDown" type="button" aria-label="선택한 문항 아래로 이동" title="아래로 (Alt+↓)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M10 4v12M5 11l5 5 5-5"/></svg></button>
+            <label class="studio-paper-bar-position"><span>위치</span><input id="studioPaperPosition" type="number" min="1" step="1" inputmode="numeric" /><span id="studioPaperCount"></span></label>
+            <button id="studioPaperRemove" class="studio-paper-bar-remove" type="button"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M5 5l10 10M15 5 5 15"/></svg>빼기</button>
+          </div>
+          <p id="studioPaperStatus" class="visually-hidden" role="status" aria-live="polite"></p>
           <div id="paperStage" class="paper-stage" role="region" tabindex="0" aria-label="시험지 작업 캔버스, 현재 배율 100%. Space를 누른 채 드래그하여 이동합니다.">
             <div id="paperViewport" class="paper-viewport">
             <div id="paperSheet" class="paper-sheet one-column">
@@ -566,6 +575,6 @@
     </div>
     <div id="toast" class="toast hidden" role="status" aria-live="polite" aria-atomic="true"></div>
     <script src="/static/layout-planner.js?v=1"></script>
-    <script src="/static/app.js?v=34" type="module"></script>
+    <script src="/static/app.js?v=36" type="module"></script>
   </body>
 </html>

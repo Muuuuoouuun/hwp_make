@@ -34,6 +34,23 @@ export function previewNumberedStem(problem, outputLabel) {
   return `${label}. ${body}`;
 }
 
+const CIRCLED = ["①", "②", "③", "④", "⑤"];
+
+// A typed 1~5 becomes the circled choice; anything else is kept as written.
+export function normalizeAnswer(value) {
+  const text = String(value ?? "").trim().slice(0, 50);
+  return /^[1-5]$/.test(text) ? CIRCLED[Number(text) - 1] : text;
+}
+
+// Problems (other than the moved one) whose output label differs after a move.
+export function numberChanges(before, after, movedId) {
+  const changed = new Map();
+  for (const [id, label] of after) {
+    if (id !== movedId && before.has(id) && before.get(id) !== label) changed.set(id, before.get(id));
+  }
+  return changed;
+}
+
 export function createViewTransition({ active, save, apply, failed }) {
   let revision = 0;
   return async (next) => {
@@ -55,6 +72,8 @@ export function createStudioViews(api) {
   let view = "edit";
   let settings;
   let activeHeading;
+  // Paper-view change marks stay until the numbering changes again.
+  let marks = null;
 
   function disclosure(node, title) {
     if (!node) return;
@@ -122,6 +141,27 @@ export function createStudioViews(api) {
       buttons[next].focus();
       setView(VIEWS[next]);
     });
+    byId("studioPaperUp").addEventListener("click", () => movePaper(selectedIndex(), selectedIndex() - 1));
+    byId("studioPaperDown").addEventListener("click", () => movePaper(selectedIndex(), selectedIndex() + 1));
+    byId("studioPaperPosition").addEventListener("change", (event) => {
+      const target = Math.round(Number(event.target.value)) - 1;
+      if (!movePaper(selectedIndex(), Math.max(0, Math.min(target, state.basket.length - 1)))) syncPaperBar();
+    });
+    byId("studioPaperRemove").addEventListener("click", () => {
+      const index = selectedIndex();
+      const entry = state.basket[index];
+      if (!entry) return;
+      const problem = api.resolveBasketProblem(entry);
+      api.removeBasketEntry(entry.id);
+      const next = state.basket[Math.min(index, state.basket.length - 1)];
+      announce(`원본 ${problem?.number || "번호 없음"}번을 시험지에서 뺐습니다.`);
+      if (next) selectPaper(next.id, { focus: true });
+    });
+    byId("studioPaperBar").addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      focusPaperQuestion(state.activeId);
+    });
     for (const control of [els.exportTemplate, els.exportFormat, els.exportAnswerSheet]) {
       control.addEventListener("change", refresh);
     }
@@ -145,6 +185,7 @@ export function createStudioViews(api) {
     });
     byId("studioEditSelected").hidden = view === "edit";
     byId("studioOpenSettings").hidden = view === "order";
+    if (view !== "paper") marks = null;
     try { localStorage.setItem(VIEW_KEY, view); } catch { /* A session can work without storage. */ }
     refresh();
     if (view === "paper") {
@@ -223,11 +264,91 @@ export function createStudioViews(api) {
       row.querySelector(".basket-label").textContent = `원본 ${item?.number || "번호 없음"} · ${item?.title || entry.label}`;
       row.classList.toggle("studio-selected", entry?.id === state.activeId);
     }
+    syncPaperBar();
     if (view === "paper") renderDocument();
+  }
+
+  function selectedIndex() { return state.basket.findIndex((entry) => entry.id === state.activeId); }
+
+  function labels() {
+    return new Map(state.basket.map((entry, index) => [entry.id, String(api.outputNumber(api.resolveBasketProblem(entry), index) || "—")]));
+  }
+
+  function announce(text) {
+    const status = byId("studioPaperStatus");
+    status.textContent = "";
+    window.requestAnimationFrame(() => { status.textContent = text; });
+  }
+
+  function syncPaperBar() {
+    const bar = byId("studioPaperBar");
+    if (!bar) return;
+    const index = selectedIndex();
+    // Always shown in the paper view so selecting never shifts the paper.
+    bar.hidden = view !== "paper" || !state.basket.length;
+    if (bar.hidden) return;
+    const controls = ["studioPaperUp", "studioPaperDown", "studioPaperPosition", "studioPaperRemove"].map(byId);
+    if (index < 0) {
+      byId("studioPaperBarNumber").textContent = "—";
+      byId("studioPaperBarSource").textContent = "문항을 누르면 여기서 옮기거나 뺄 수 있습니다.";
+      controls.forEach((control) => { control.disabled = true; });
+      byId("studioPaperPosition").value = "";
+      byId("studioPaperCount").textContent = "";
+      return;
+    }
+    byId("studioPaperPosition").disabled = false;
+    byId("studioPaperRemove").disabled = false;
+    const entry = state.basket[index];
+    const problem = api.resolveBasketProblem(entry);
+    byId("studioPaperBarNumber").textContent = `${api.outputNumber(problem, index) || "—"}번`;
+    byId("studioPaperBarSource").textContent = `원본 ${problem?.number || "번호 없음"} · ${problem?.title || entry.label}`;
+    const up = byId("studioPaperUp");
+    const down = byId("studioPaperDown");
+    const focused = document.activeElement;
+    up.disabled = index === 0;
+    down.disabled = index === state.basket.length - 1;
+    // The bar never moves, so focus stays on the button; only a newly disabled one hands it over.
+    if (focused === up && up.disabled && !down.disabled) down.focus();
+    if (focused === down && down.disabled && !up.disabled) up.focus();
+    const position = byId("studioPaperPosition");
+    position.max = String(state.basket.length);
+    position.setAttribute("aria-label", `위치, 전체 ${state.basket.length}개 중`);
+    if (document.activeElement !== position) position.value = String(index + 1);
+    byId("studioPaperCount").textContent = `/ ${state.basket.length}`;
+  }
+
+  function movePaper(from, to) {
+    if (from < 0 || to < 0 || to >= state.basket.length || from === to) return false;
+    const before = labels();
+    const entry = state.basket[from];
+    api.moveBasketItem(from, to);
+    const after = labels();
+    marks = { moved: entry.id, changed: numberChanges(before, after, entry.id), after };
+    renderDocument();
+    syncPaperBar();
+    const problem = api.resolveBasketProblem(entry);
+    const changed = marks.changed.size ? ` 번호가 바뀐 문항 ${marks.changed.size}개, 정답 순서도 같이 바뀌었습니다.` : "";
+    announce(`원본 ${problem?.number || "번호 없음"}번을 ${to + 1}번째로 옮겼습니다. 출력 ${after.get(entry.id)}번.${changed}`);
+    return true;
+  }
+
+  async function selectPaper(id, { focus = false } = {}) {
+    await api.selectProblem(id);
+    refresh();
+    if (focus) focusPaperQuestion(id);
+  }
+
+  function focusPaperQuestion(id) {
+    byId("studioDocumentContent").querySelector(`[data-problem-id="${Number(id)}"]`)?.focus();
   }
 
   function renderDocument() {
     const content = byId("studioDocumentContent");
+    const focusedQuestion = content.contains(document.activeElement) ? document.activeElement.dataset.problemId : null;
+    const focusedAnswer = content.contains(document.activeElement) ? document.activeElement.dataset.answerId : null;
+    const current = labels();
+    // Any later change of numbers (add, remove, start number) retires the marks.
+    if (marks && [...current].some(([id, label]) => marks.after.has(id) && marks.after.get(id) !== label)) marks = null;
     els.paperLayoutHint.textContent = "구성 확인용 추정 배치 · 최종 줄바꿈과 쪽수는 출력 파일에서 확인하세요.";
     content.replaceChildren();
     content.classList.toggle("two-column", api.currentExportTemplate()?.columns === 2);
@@ -236,6 +357,30 @@ export function createStudioViews(api) {
       const problem = api.resolveBasketProblem(entry);
       const item = document.createElement("article");
       item.className = "studio-document-question";
+      const label = current.get(entry.id);
+      if (problem && !entry.availability) {
+        item.tabIndex = 0;
+        item.dataset.problemId = String(entry.id);
+        item.setAttribute("aria-current", String(state.activeId === entry.id));
+        item.classList.toggle("is-selected", state.activeId === entry.id);
+        item.addEventListener("click", () => { if (state.activeId !== entry.id) selectPaper(entry.id); });
+        item.addEventListener("keydown", (event) => {
+          if (event.target !== item) return;
+          if (event.key === "Enter") { event.preventDefault(); selectPaper(entry.id, { focus: true }); }
+          if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+            event.preventDefault();
+            const at = state.basket.findIndex((row) => row.id === entry.id);
+            if (movePaper(at, at + (event.key === "ArrowUp" ? -1 : 1))) focusPaperQuestion(entry.id);
+          }
+        });
+      }
+      if (marks?.moved === entry.id) {
+        item.classList.add("is-moved");
+        item.append(textNode("span", "studio-change-chip", "방금 옮김"));
+      } else if (marks?.changed.has(entry.id)) {
+        item.classList.add("is-changed");
+        item.append(textNode("span", "studio-change-chip", `번호 바뀜 ${marks.changed.get(entry.id)}→${label}`));
+      }
       item.append(textNode("p", "studio-document-stem", previewNumberedStem(problem, api.outputNumber(problem, index))));
       if (problem?.choices?.length) {
         const choices = document.createElement("ol");
@@ -261,15 +406,63 @@ export function createStudioViews(api) {
       }
       content.append(item);
     });
-    if (els.exportAnswerSheet.checked && state.basket.length) {
-      const answers = textNode("section", "studio-document-answers", "정답·해설");
-      state.basket.forEach((entry, index) => {
-        const problem = api.resolveBasketProblem(entry);
-        answers.append(textNode("p", "", `${api.outputNumber(problem, index) || "—"}. ${problem?.answer || "정답 미입력"}${problem?.explanation ? ` · ${problem.explanation}` : ""}`));
-      });
-      content.append(answers);
-    }
+    if (state.basket.length) content.append(renderAnswers(current));
+    if (focusedQuestion) focusPaperQuestion(focusedQuestion);
+    if (focusedAnswer) content.querySelector(`[data-answer-id="${Number(focusedAnswer)}"]`)?.focus();
     window.requestAnimationFrame(() => api.updatePaperCanvasSize({ preserveCenter: true }));
+  }
+
+  // This exam's answers. Edited in place (no re-render) so Tab moves on naturally.
+  function renderAnswers(current) {
+    const section = document.createElement("section");
+    section.className = "studio-document-answers";
+    section.setAttribute("aria-labelledby", "studioAnswersHeading");
+    const heading = textNode("h3", "studio-answers-heading", "빠른 정답");
+    heading.id = "studioAnswersHeading";
+    const note = textNode("p", "studio-answers-note", `${els.exportAnswerSheet.checked ? "정답·해설지에 이 정답이 들어갑니다." : "정답·해설지 포함을 켜면 출력에 들어갑니다."} 이 시험지에만 저장하고 원본 문항은 바꾸지 않습니다. 1~5를 입력하면 ①~⑤로 바뀝니다.`);
+    const list = document.createElement("ol");
+    list.className = "studio-answer-list";
+    state.basket.forEach((entry, index) => {
+      const problem = api.resolveBasketProblem(entry);
+      const label = current.get(entry.id);
+      const row = document.createElement("li");
+      row.className = "studio-answer-row";
+      if (marks?.moved === entry.id || marks?.changed.has(entry.id)) row.classList.add("is-changed");
+      const input = document.createElement("input");
+      input.type = "text";
+      input.maxLength = 50;
+      input.dataset.answerId = String(entry.id);
+      input.value = entry.answer || "";
+      input.placeholder = problem?.answer || "정답 미입력";
+      input.id = `studioAnswer${entry.id}`;
+      const name = document.createElement("label");
+      name.htmlFor = input.id;
+      name.append(textNode("span", "studio-answer-number", `${label}.`), textNode("span", "visually-hidden", ` 원본 ${problem?.number || "번호 없음"}번 정답`));
+      const origin = textNode("small", "studio-answer-origin", "");
+      const showOrigin = () => {
+        origin.textContent = entry.answer && problem?.answer && entry.answer !== problem.answer ? `원본 ${problem.answer}` : "";
+        row.classList.toggle("is-empty", !entry.answer && !problem?.answer);
+      };
+      showOrigin();
+      input.addEventListener("change", () => {
+        const value = normalizeAnswer(input.value);
+        input.value = value;
+        if (value) entry.answer = value; else delete entry.answer;
+        showOrigin();
+        api.persistBasket();
+      });
+      input.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        input.dispatchEvent(new Event("change"));
+        list.querySelectorAll("input")[index + 1]?.focus();
+      });
+      row.append(name, input, origin);
+      if (els.exportAnswerSheet.checked && problem?.explanation) row.append(textNode("small", "studio-answer-explanation", problem.explanation));
+      list.append(row);
+    });
+    section.append(heading, note, list);
+    return section;
   }
 
   function active() { return state.workspaceStage === "editor" && state.session?.authenticated === true; }

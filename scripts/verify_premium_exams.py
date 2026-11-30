@@ -79,7 +79,19 @@ def verify_store():
         else:
             raise AssertionError(f"invalid draft accepted: {list(bad)}")
     assert ExamDraft(title="   ").title == "새 시험지"
-    print("PASS store: owner isolation, revision conflict, duplicate, delete, validation")
+
+    # Per-exam answers travel with their item (moves and copies keep them).
+    answered = store.update("alice", exam["id"], ExamUpdate(
+        **{**draft.model_dump(), "items": [{"id": 5, "answer": " ④ "}, {"id": 27, "answer": "  "}]}, expected_revision=2))
+    assert [(i["id"], i["answer"]) for i in answered["items"]] == [(5, "④"), (27, None)]
+    assert store.duplicate("alice", exam["id"])["items"][0]["answer"] == "④"
+    try:
+        ExamDraft(items=[{"id": 1, "answer": "x" * 51}])
+    except ValidationError:
+        pass
+    else:
+        raise AssertionError("an over-long answer must be rejected")
+    print("PASS store: owner isolation, revision conflict, duplicate, delete, validation, per-exam answers")
 
 
 def verify_api():

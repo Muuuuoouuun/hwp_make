@@ -666,7 +666,7 @@ body.simple-converter-mode {
 }
 body.simple-converter-mode > .skip-link,
 body.simple-converter-mode > .app-shell,
-body.simple-converter-mode > .modal:not(#aiSettingsModal):not(#sessionModal),
+body.simple-converter-mode > .modal:not(#aiSettingsModal):not(#sessionModal):not(#examListModal),
 body.simple-converter-mode > .toast { display: none !important; }
 /* 스튜디오 모드에서는 간단 변환 화면을 숨긴다. 두 화면은 클래스 토글로 오간다. */
 body:not(.simple-converter-mode) .simple-converter { display: none !important; }
