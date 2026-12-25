@@ -29,6 +29,7 @@ from . import (
     docx_writer,
     rhwp_cli,
     exam_numbering,
+    exam_sync,
     exam_templates,
     hwpx_writer_v2,
     importers,
@@ -78,6 +79,13 @@ app.include_router(_LOCAL_AUTH.router())
 # Kept apart from the shared problem DB. The owner comes from the login: "local" for
 # the single local owner, or the web account id.
 _EXAMS = premium_exams.ExamStore(storage.DATA_DIR / "premium_exams.sqlite3")
+# Only a web account can sync, and only after the user turns it on.
+_SYNC = exam_sync.ExamSync(_EXAMS, _LOCAL_AUTH) if isinstance(_LOCAL_AUTH, online_account.OnlineAccount) else None
+
+
+def _edited() -> None:
+    if _SYNC:
+        _SYNC.touch()
 
 
 app.add_middleware(RequestBodyLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
@@ -868,7 +876,9 @@ def list_exams(request: Request) -> dict[str, Any]:
 
 @app.post("/api/exams", status_code=201)
 def create_exam(draft: premium_exams.ExamDraft, request: Request) -> dict[str, Any]:
-    return _EXAMS.create(_LOCAL_AUTH.require_user(request)["owner"], draft)
+    exam = _EXAMS.create(_LOCAL_AUTH.require_user(request)["owner"], draft)
+    _edited()
+    return exam
 
 
 @app.get("/api/exams/{exam_id}")
@@ -882,7 +892,9 @@ def get_exam(exam_id: str, request: Request) -> dict[str, Any]:
 def update_exam(exam_id: str, update: premium_exams.ExamUpdate, request: Request) -> dict[str, Any]:
     owner = _LOCAL_AUTH.require_user(request)["owner"]
     try:
-        return _exam_or_404(_EXAMS.update, owner, exam_id, update)
+        exam = _exam_or_404(_EXAMS.update, owner, exam_id, update)
+        _edited()
+        return exam
     except premium_exams.ExamConflict as exc:
         raise HTTPException(status_code=409, detail={
             "code": "exam_conflict",
@@ -895,12 +907,52 @@ def update_exam(exam_id: str, update: premium_exams.ExamUpdate, request: Request
 def delete_exam(exam_id: str, request: Request) -> dict[str, Any]:
     owner = _LOCAL_AUTH.require_user(request, premium=False)["owner"]
     _exam_or_404(_EXAMS.delete, owner, exam_id)
+    _edited()
     return {"deleted": exam_id}
 
 
 @app.post("/api/exams/{exam_id}/duplicate", status_code=201)
 def duplicate_exam(exam_id: str, request: Request) -> dict[str, Any]:
-    return _exam_or_404(_EXAMS.duplicate, _LOCAL_AUTH.require_user(request)["owner"], exam_id)
+    exam = _exam_or_404(_EXAMS.duplicate, _LOCAL_AUTH.require_user(request)["owner"], exam_id)
+    _edited()
+    return exam
+
+
+class SyncSettings(BaseModel):
+    enabled: bool
+
+
+class SyncRequest(BaseModel):
+    open: str | None = Field(default=None, max_length=64)
+    replace: list[str] = Field(default_factory=list, max_length=20)
+
+
+def _sync_or_404() -> exam_sync.ExamSync:
+    if _SYNC is None:
+        raise HTTPException(status_code=404, detail=user_errors.detail("not_found", "웹 계정으로 로그인해야 동기화할 수 있습니다."))
+    return _SYNC
+
+
+@app.get("/api/exam-sync")
+def exam_sync_status(request: Request) -> dict[str, Any]:
+    owner = _LOCAL_AUTH.require_user(request, premium=False)["owner"]
+    return _SYNC.status(owner) if _SYNC else {"available": False, "enabled": False}
+
+
+@app.put("/api/exam-sync")
+def exam_sync_settings(settings: SyncSettings, request: Request) -> dict[str, Any]:
+    sync = _sync_or_404()
+    owner = _LOCAL_AUTH.require_user(request, premium=settings.enabled)["owner"]
+    sync.set_enabled(owner, settings.enabled)
+    return sync.status(owner)
+
+
+@app.post("/api/exam-sync")
+def exam_sync_now(payload: SyncRequest, request: Request) -> dict[str, Any]:
+    sync = _sync_or_404()
+    owner = _LOCAL_AUTH.require_user(request, premium=False)["owner"]
+    result = sync.run(open_exam=payload.open, replace=tuple(payload.replace))
+    return {**sync.status(owner), "result": result}
 
 
 @app.get("/api/health")
@@ -972,7 +1024,9 @@ def create_problem(payload: ProblemPayload) -> dict[str, Any]:
 @app.put("/api/problems/{problem_id}")
 def update_problem(problem_id: int, payload: ProblemPayload) -> dict[str, Any]:
     try:
-        return {"item": storage.update_problem(problem_id, payload.model_dump(exclude_unset=True))}
+        item = storage.update_problem(problem_id, payload.model_dump(exclude_unset=True))
+        _edited()
+        return {"item": item}
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=user_errors.detail("not_found")) from exc
 
@@ -984,6 +1038,7 @@ def delete_problem(problem_id: int) -> dict[str, Any]:
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=user_errors.detail("not_found")) from exc
     storage.delete_problem(problem_id)
+    _edited()
     return {"ok": True}
 
 
@@ -1004,7 +1059,9 @@ def attach_image(problem_id: int, payload: AttachImagePayload) -> dict[str, Any]
     if rel_path is None:
         raise HTTPException(status_code=400, detail=user_errors.detail("invalid_request", "이미지 파일이 아닙니다."))
     image_paths = [*problem["image_paths"], rel_path]
-    return {"item": storage.update_problem(problem_id, {"image_paths": image_paths})}
+    item = storage.update_problem(problem_id, {"image_paths": image_paths})
+    _edited()
+    return {"item": item}
 
 
 IMPORTERS = {

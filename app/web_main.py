@@ -10,7 +10,7 @@ import sqlite3
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import (
@@ -20,16 +20,19 @@ from fastapi import (
     Form,
     Header,
     HTTPException,
+    Path as PathParam,
     Query,
     Request,
     UploadFile,
 )
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from .web_devices import MAX_DEVICES, DeviceLimit, Devices, LinkNotFound
+from .web_exams import CloudExams, SyncRefused
 from .web_store import MAX_FILE, ROOT, Store
 from .web_worker import Worker
 
@@ -65,6 +68,23 @@ class DeviceCode(BaseModel):
 class DeviceRenew(BaseModel):
     model_config = ConfigDict(extra="forbid")
     installation: str = Field(pattern=INSTALLATION)
+
+
+SHA256 = r"^[a-f0-9]{64}$"
+ExamId = Annotated[str, PathParam(pattern=r"^[a-f0-9]{32}$")]
+BlobId = Annotated[str, PathParam(pattern=SHA256)]
+
+
+class CloudExamDelete(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    epoch: str = Field(max_length=40)
+    base_revision: int = Field(ge=0)
+
+
+class CloudExamPut(CloudExamDelete):
+    fingerprint: str = Field(pattern=SHA256)
+    blobs: list[Annotated[str, Field(pattern=SHA256)]] = Field(max_length=5000)
+    data: dict[str, Any]
 
 
 class ReportViewport(BaseModel):
@@ -173,6 +193,7 @@ def create_app(
     )
     app.state.store = store
     devices = app.state.devices = Devices(store)
+    cloud = app.state.cloud = CloudExams(store)
     app.add_middleware(BodyLimit)
 
     @app.middleware("http")
@@ -221,6 +242,10 @@ def create_app(
             },
             status_code=422,
         )
+
+    @app.exception_handler(SyncRefused)
+    async def sync_refused(request, exc):
+        return JSONResponse(exc.body, status_code=exc.status)
 
     def current_user(request: Request):
         user = store.authenticate(request.cookies.get("hwp_session", ""))
@@ -374,6 +399,56 @@ def create_app(
     def remove_device(device_id: str, user=Depends(current_user)):
         if not devices.remove(user["id"], device_id):
             raise HTTPException(404, "기기를 찾을 수 없습니다.")
+        return {"ok": True}
+
+    # --- exam sync, called by the linked app and never by the browser ---
+
+    def cloud_owner(
+        credential: str = Depends(device_credential),
+        installation: str = Header(default="", alias="X-HWP-Installation", max_length=64),
+    ):
+        owner = devices.owner(credential, installation)
+        if not owner:
+            raise SyncRefused(401, "device_unlinked")
+        return owner
+
+    def cloud_writer(owner: str = Depends(cloud_owner)):
+        # Reading and deleting stay possible after the plan ends.
+        if not devices.premium(owner)["active"]:
+            raise SyncRefused(403, "premium_inactive")
+        return owner
+
+    @app.get("/api/cloud/exams")
+    def cloud_list(owner=Depends(cloud_owner)):
+        return cloud.listing(owner)
+
+    @app.get("/api/cloud/exams/{exam_id}")
+    def cloud_get(exam_id: ExamId, owner=Depends(cloud_owner)):
+        return cloud.get(owner, exam_id)
+
+    @app.put("/api/cloud/exams/{exam_id}")
+    def cloud_put(exam_id: ExamId, payload: CloudExamPut, owner=Depends(cloud_writer)):
+        return cloud.put(owner, exam_id, **dict(payload))
+
+    @app.post("/api/cloud/exams/{exam_id}/delete")
+    def cloud_delete(exam_id: ExamId, payload: CloudExamDelete, owner=Depends(cloud_owner)):
+        return cloud.delete(owner, exam_id, **dict(payload))
+
+    @app.put("/api/cloud/blobs/{sha}")
+    async def cloud_put_blob(sha: BlobId, request: Request, owner=Depends(cloud_writer)):
+        return await run_in_threadpool(cloud.put_blob, owner, sha, await request.body())
+
+    @app.get("/api/cloud/blobs/{sha}")
+    def cloud_get_blob(sha: BlobId, owner=Depends(cloud_owner)):
+        return FileResponse(cloud.blob(owner, sha), media_type="application/octet-stream")
+
+    @app.get("/api/cloud-usage")
+    def cloud_usage(user=Depends(current_user)):
+        return cloud.usage(user["id"])
+
+    @app.delete("/api/cloud-usage")
+    def cloud_erase(user=Depends(current_user)):
+        cloud.erase(user["id"])
         return {"ok": True}
 
     @app.post("/api/bug-reports", status_code=201)

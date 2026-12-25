@@ -1,7 +1,7 @@
 import { initSimpleHelp } from "./simple-help.js";
 
 import { createStudioViews } from "./studio-views.js?v=3";
-import { createExamSync, renderExamList } from "./premium-exams.js?v=3";
+import { createExamSync, renderExamList, savedTime } from "./premium-exams.js?v=4";
 
 const DEFAULT_EXPORT_TITLE = "새 시험지";
 // 간단 변환이 인식 문항으로 HWPX를 만들 때 쓰는 서식(비 PDF 변환과 PDF 폴백이 함께 쓴다).
@@ -121,6 +121,11 @@ const els = {
   examSaveAnnounce: document.querySelector("#examSaveAnnounce"),
   examSaveRetry: document.querySelector("#examSaveRetry"),
   examConflict: document.querySelector("#examConflict"),
+  examConflictText: document.querySelector("#examConflictText"),
+  examCloud: document.querySelector("#examCloud"),
+  examCloudText: document.querySelector("#examCloudText"),
+  examCloudNow: document.querySelector("#examCloudNow"),
+  examCloudToggle: document.querySelector("#examCloudToggle"),
   examReloadLatest: document.querySelector("#examReloadLatest"),
   examKeepCopy: document.querySelector("#examKeepCopy"),
   studioMyExams: document.querySelector("#studioMyExams"),
@@ -3949,6 +3954,7 @@ async function logoutLocalSession() {
   els.sessionLogout.disabled = true;
   try {
     await api("/api/session/logout", { method: "POST" });
+    cloud.enabled = false;
     state.sessionRequestId += 1;
     state.recognitionController?.abort();
     state.recognitionRequestId += 1;
@@ -4640,10 +4646,7 @@ els.examListModal?.addEventListener("click", (event) => { if (event.target === e
 els.examListNew?.addEventListener("click", createBlankExam);
 els.examListRecover?.addEventListener("click", () => { closeModal(els.examListModal); enterPremiumEditor({ resume: true }); });
 els.examSaveRetry?.addEventListener("click", () => examSync.flush());
-els.examReloadLatest?.addEventListener("click", () => {
-  const current = examSync.current();
-  if (current) openSavedExam(current.id, { force: true });
-});
+els.examReloadLatest?.addEventListener("click", () => openLatestExam());
 els.examKeepCopy?.addEventListener("click", keepExamAsCopy);
 for (const [control, type] of [[els.exportTitle, "input"], [els.exportTemplate, "change"], [els.exportFormat, "change"], [els.exportAnswerSheet, "change"]]) {
   control.addEventListener(type, () => { if (isPremiumWorkspace()) examSync.schedule(); });
@@ -5005,6 +5008,7 @@ async function initializePremiumEditor({ exam = null } = {}) {
   state.paperViewportMode = null;
   if (typeof studioViews !== "undefined") studioViews.enter();
   if (!exam) examSync.start();
+  loadCloud().then(() => syncCloud());
   window.requestAnimationFrame(() => {
     ensurePaperBaseWidth();
     updatePaperCanvasSize();
@@ -5052,6 +5056,7 @@ function showExamStatus(kind, text) {
   els.examSaveStatus.dataset.state = kind;
   els.examSaveRetry.classList.toggle("hidden", kind !== "error");
   els.examConflict.classList.toggle("hidden", kind !== "conflict");
+  if (kind !== "conflict" && els.examConflictText) els.examConflictText.textContent = defaultConflictText;
   // Read aloud only what needs action or ends a slow save; the conflict bar is role=alert.
   const announce = kind === "error" ? text : kind === "saved" && lastExamStatus === "saving" ? "저장했습니다." : "";
   if (announce && els.examSaveAnnounce) els.examSaveAnnounce.textContent = announce;
@@ -5059,6 +5064,95 @@ function showExamStatus(kind, text) {
 }
 
 const examSync = createExamSync({ api, snapshot: examDraft, onStatus: showExamStatus, onConflict() {} });
+
+// --- 여러 PC 동기화 -----------------------------------------------------------
+// 올리기는 앱 서버가 저장 뒤에 알아서 한다. 여기서는 다른 PC의 변경을 받아 오고,
+// 편집 중인 시험지는 건드리지 않은 채 사용자가 고르게 한다.
+
+const cloud = { enabled: false, busy: null, at: 0 };
+const CLOUD_INTERVAL = 60_000;
+const defaultConflictText = els.examConflictText?.textContent || "";
+
+function renderCloud(status) {
+  cloud.enabled = Boolean(status.enabled);
+  els.examCloud?.classList.toggle("hidden", !status.available);
+  if (!status.available || !els.examCloud) return;
+  els.examCloudToggle.textContent = cloud.enabled ? "끄기" : "켜기";
+  els.examCloudToggle.setAttribute("aria-label", `동기화 ${cloud.enabled ? "끄기" : "켜기"}`);
+  els.examCloudNow.classList.toggle("hidden", !cloud.enabled);
+  els.examCloudText.textContent = status.message
+    || (!cloud.enabled ? "켜면 시험지를 계정 서버에 저장해 다른 PC에서 이어서 편집할 수 있습니다."
+      : status.synced_at ? `동기화됨 · ${savedTime(status.synced_at)}` : "아직 동기화하지 않았습니다.");
+}
+
+function syncCloud({ replace = [], closing = false } = {}) {
+  if (!isOnlineAccount() || !state.session.authenticated || !cloud.enabled) return Promise.resolve(null);
+  if (cloud.busy) return cloud.busy.then((status) => (replace.length || closing ? syncCloud({ replace, closing }) : status));
+  const open = isPremiumWorkspace() && !closing ? examSync.current()?.id || null : null;
+  cloud.at = Date.now();
+  if (els.examCloudText) els.examCloudText.textContent = "동기화하는 중…";
+  cloud.busy = (async () => {
+    try {
+      const status = await api("/api/exam-sync", { method: "POST", body: JSON.stringify({ open, replace }) });
+      renderCloud(status);
+      const { copies, outdated } = status.result;
+      if (copies.length) toast(`두 PC에서 함께 고친 시험지가 있어 이 PC의 내용을 '${copies[0]}'${copies.length > 1 ? ` 등 ${copies.length}개` : ""}로 따로 저장했습니다.`);
+      if (open && outdated.includes(open) && examSync.current()?.id === open) {
+        els.examConflictText.textContent = "다른 PC에서 이 시험지를 바꿨습니다. 덮어쓰지 않도록 자동 저장을 멈췄습니다. 이 화면의 내용은 그대로 있습니다.";
+        examSync.halt();
+      }
+      return status;
+    } catch (error) {
+      if (els.examCloudText) els.examCloudText.textContent = friendlyErrorMessage(error);
+      return null;
+    } finally {
+      cloud.busy = null;
+    }
+  })();
+  return cloud.busy;
+}
+
+async function loadCloud() {
+  if (!isOnlineAccount() || !state.session.authenticated) { renderCloud({ available: false }); return; }
+  try { renderCloud(await api("/api/exam-sync")); } catch { renderCloud({ available: false }); }
+}
+
+async function toggleCloud() {
+  const enabled = !cloud.enabled;
+  if (enabled && !window.confirm("이 계정의 시험지를 계정 서버에 저장할까요?\n\n문항 내용, 그림, 정답까지 모두 저장됩니다. 아직 공개하면 안 되는 시험 문제가 있다면 학교나 학원의 규정을 먼저 확인해 주세요.\n\n다른 PC에서도 각각 켜야 합니다. 서버에 저장한 내용은 웹의 '내 기기'에서 지울 수 있습니다.")) return;
+  els.examCloudToggle.disabled = true;
+  try {
+    renderCloud(await api("/api/exam-sync", { method: "PUT", body: JSON.stringify({ enabled }) }));
+    if (enabled) { await syncCloud(); await refreshExamList(); }
+    else els.examCloudText.textContent = "동기화를 껐습니다. 이 PC와 서버에 이미 있는 시험지는 그대로 남습니다.";
+  } catch (error) {
+    els.examCloudText.textContent = friendlyErrorMessage(error);
+  } finally {
+    els.examCloudToggle.disabled = false;
+  }
+}
+
+function syncCloudIfStale() {
+  if (document.visibilityState === "visible" && isPremiumWorkspace() && Date.now() - cloud.at > CLOUD_INTERVAL / 2) syncCloud();
+}
+document.addEventListener("visibilitychange", syncCloudIfStale);
+window.setInterval(syncCloudIfStale, CLOUD_INTERVAL);
+els.examCloudToggle?.addEventListener("click", toggleCloud);
+els.examCloudNow?.addEventListener("click", async () => { await syncCloud(); await refreshExamList(); });
+
+// The conflict bar's two ways out. With sync on, the other PC's version has to arrive first.
+async function openLatestExam() {
+  const current = examSync.current();
+  if (!current) return;
+  els.examReloadLatest.disabled = true;
+  try {
+    if (cloud.enabled) await flushActiveDraft({ quiet: true });
+    await syncCloud({ closing: true });
+    await openSavedExam(current.id, { force: true });
+  } finally {
+    els.examReloadLatest.disabled = false;
+  }
+}
 
 async function leaveCurrentExam() {
   if (!isPremiumWorkspace()) return true;
@@ -5111,7 +5205,10 @@ async function refreshExamList() {
 function openExamList(trigger) {
   closeModal(els.sessionModal);
   openModal(els.examListModal, trigger, els.examListNew);
-  return refreshExamList();
+  // Show what is here at once; anything from another PC follows.
+  const listed = refreshExamList();
+  loadCloud().then(async () => { if (await syncCloud()) await refreshExamList(); });
+  return listed;
 }
 
 async function duplicateExam(exam) {
@@ -5144,6 +5241,7 @@ async function createBlankExam() {
 }
 
 async function keepExamAsCopy() {
+  const original = examSync.current()?.id;
   const copy = await examSync.keepAsCopy((created) => {
     els.exportTitle.value = created.title;
     syncPaperPreviewMeta();
@@ -5153,6 +5251,7 @@ async function keepExamAsCopy() {
     return;
   }
   toast(`내 변경을 '${copy.title}'로 저장했습니다. 다른 화면의 시험지는 그대로입니다.`);
+  if (original) syncCloud({ replace: [original] }); // this screen's version is already kept
 }
 
 const studioViews = createStudioViews({ state, els, selectProblem, resolveBasketProblem,

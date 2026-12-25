@@ -88,6 +88,7 @@ export function createExamSync({ api, snapshot, onStatus, onConflict, delay = 80
           : await api("/api/exams", { method: "POST", body });
         if (run !== generation) return false;
         accept(result);
+        if (conflict) { onStatus("conflict", "자동 저장 멈춤"); return false; } // halted meanwhile
         return settle();
       } catch (error) {
         if (run !== generation) return false;
@@ -115,6 +116,8 @@ export function createExamSync({ api, snapshot, onStatus, onConflict, delay = 80
     reset() { generation += 1; cancelTimer(); ready = false; exam = null; saved = ""; conflict = false; failed = false; inflight = null; copying = null; onStatus("idle", ""); },
     // Continue an exam loaded from the server.
     begin(loaded) { generation += 1; cancelTimer(); inflight = null; copying = null; ready = true; conflict = false; accept(loaded); onStatus("saved", savedText); },
+    // Another PC saved this exam: stop here and let the user choose, as for another tab.
+    halt() { if (!ready || conflict) return; cancelTimer(); conflict = true; onStatus("conflict", "자동 저장 멈춤"); },
     // Save the current composition, creating the exam if there is none yet.
     start() { ready = true; return save(); },
     // "저장됨" stays only while the server holds exactly what is on screen.

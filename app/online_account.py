@@ -33,6 +33,7 @@ CLOCK_TOLERANCE = 10 * 60
 RETRY_SECONDS = 5 * 60  # after a failed background renewal
 BLOCKED_RETRY_SECONDS = 30  # while the user is locked out and pressing buttons
 TIMEOUT = httpx.Timeout(8.0, connect=4.0)
+CLOUD_TIMEOUT = httpx.Timeout(60.0, connect=4.0)  # exam images over a slow line
 
 _NOTICES = {
     "offline": "인터넷에 연결해 이용권을 갱신해 주세요. {date}까지는 연결 없이도 편집할 수 있습니다.",
@@ -122,6 +123,25 @@ class OnlineAccount:
         if not isinstance(data, dict):
             raise ServerUnavailable
         return response.status_code, data
+
+    def cloud(self, method: str, path: str, **options: Any) -> httpx.Response:
+        """One exam-sync request as this device. Raises ServerUnavailable without an answer."""
+        state = self._load()
+        if "credential" not in state:
+            raise ServerUnavailable
+        try:
+            return self._http.request(method, self.server + path, timeout=CLOUD_TIMEOUT, headers={
+                "X-HWP-Request": "1", "X-HWP-Installation": state["installation"],
+                "Authorization": "Bearer " + state["credential"]}, **options)
+        except httpx.HTTPError as exc:
+            raise ServerUnavailable from exc
+
+    def owner(self) -> tuple[str, bool] | None:
+        """(exam owner, may edit) for background work, or None while signed out."""
+        current = self._evaluate()
+        if not current.get("account"):
+            return None
+        return "account:" + current["account"], current["active"]
 
     def _accept(self, lease: Any, installation: str, **extra: str | None) -> None:
         try:

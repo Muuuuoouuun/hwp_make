@@ -224,6 +224,12 @@ class Devices:
             premium_until=self.premium_until(row["owner_id"]), now=now,
         )}
 
+    def owner(self, credential: str, installation: str) -> str | None:
+        with self.store.connect() as db:
+            row = db.execute("SELECT owner_id FROM devices WHERE credential=? AND installation=?",
+                             (digest(credential), installation)).fetchone()
+        return row["owner_id"] if row else None
+
     def unlink(self, credential: str) -> None:
         with self.store.connect() as db:
             db.execute("DELETE FROM devices WHERE credential=?", (digest(credential),))

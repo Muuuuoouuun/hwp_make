@@ -84,9 +84,10 @@ async function decideDevice(decision) {
 async function loadDevices() {
   const run = ++deviceState.loading;
   try {
-    const [me, devices] = await Promise.all([
+    const [me, devices, cloud] = await Promise.all([
       api("/api/me"),
       api("/api/devices"),
+      api("/api/cloud-usage"),
     ]);
     if (run !== deviceState.loading) return;
     $("device-plan").textContent = me.premium.active
@@ -94,6 +95,11 @@ async function loadDevices() {
       : me.premium.until
         ? `Premium 이용 기간이 끝났습니다 · ${planDate(me.premium.until)}`
         : "Premium 이용권이 없습니다. 기본 변환은 그대로 쓸 수 있어요.";
+    $("cloud-usage").hidden = $("cloud-erase").hidden = !cloud.exams;
+    $("cloud-usage").textContent =
+      `동기화한 시험지 ${cloud.exams}개 · ${Math.max(0.1, cloud.bytes / 1048576).toFixed(1)}MB 사용`;
+    $("cloud-erase").textContent = "서버의 시험지 모두 지우기";
+    delete $("cloud-erase").dataset.confirm;
     $("device-count").textContent =
       `${devices.items.length} / ${devices.limit}대`;
     $("device-list").innerHTML = devices.items.length
@@ -108,6 +114,28 @@ async function loadDevices() {
     if (run === deviceState.loading) message("device-error", error.message);
   }
 }
+$("cloud-erase").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  if (button.dataset.confirm !== "yes") {
+    button.dataset.confirm = "yes";
+    button.textContent = "한 번 더 눌러 모두 지우기";
+    return;
+  }
+  button.disabled = true;
+  message("device-error", "");
+  try {
+    await api("/api/cloud-usage", { method: "DELETE" });
+    message(
+      "device-feedback",
+      "서버의 시험지를 모두 지웠습니다. 각 PC에 있는 시험지는 그대로이고, 동기화는 꺼집니다.",
+    );
+    await loadDevices();
+  } catch (error) {
+    message("device-error", error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
 $("open-devices").addEventListener("click", () => openDevices());
 $("close-devices").addEventListener("click", () => $("device-dialog").close());
 $("device-form").addEventListener("submit", (event) => {

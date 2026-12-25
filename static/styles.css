@@ -944,6 +944,11 @@ body[data-workspace-stage="input"] .simple-converter-card { border: 0; box-shado
 #sessionStatus { color: #a2382c; }
 .session-dialog #sessionStatus:empty { padding: 0; background: none; }
 .session-dialog .settings-actions:not(:has(> :not(.hidden))) { display: none; }
+.exam-cloud { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border: 1px solid #dfe3ec; border-radius: 10px; }
+.exam-cloud > div { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.exam-cloud small { color: #667085; font-size: 12px; line-height: 1.6; }
+.exam-cloud button { flex: none; }
+@media (max-width: 560px) { .exam-cloud { flex-wrap: wrap; } .exam-cloud > div { flex-basis: 100%; } }
 .session-link { display: grid; gap: 12px; justify-items: start; }
 .session-link p { margin: 0; color: #667085; font-size: 13px; line-height: 1.7; }
 .session-link strong { font-size: 26px; letter-spacing: .08em; }

@@ -2,8 +2,8 @@
 
 The store holds only the composition (ordered problem references, this exam's
 answers and output settings), never problem content: exports still resolve problems at generation
-time. It has no web/local dependency so the local app (owner "local") and a
-future web server (owner = account id) can share it. Another owner's exam is
+time. The local preview login uses owner "local"; a web account uses its own id, and
+``exam_sync`` carries its exams (with problem content) between PCs. Another owner's exam is
 indistinguishable from a missing one.
 """
 
@@ -150,6 +150,29 @@ class ExamStore:
                 "UPDATE exams SET title = ?, revision = revision + 1, updated_at = ?, data = ? WHERE id = ?",
                 (update.title, time.time(), self._data(update), exam_id))
             return self._public(self._row(connection, owner_id, exam_id))
+
+    def place(self, owner_id: str, exam_id: str, draft: ExamDraft, *, expected_revision: int, updated_at: float) -> bool:
+        """Store another PC's version under the same id. ``expected_revision`` 0 means
+        new here. False when this PC changed the exam in the meantime."""
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT owner_id, revision FROM exams WHERE id = ?", (exam_id,)).fetchone()
+            if row is None and expected_revision == 0:
+                connection.execute("INSERT INTO exams VALUES (?, ?, ?, 1, ?, ?, ?)",
+                                   (exam_id, owner_id, draft.title, updated_at, updated_at, self._data(draft)))
+                return True
+            if row is None or row["owner_id"] != owner_id or row["revision"] != expected_revision:
+                return False
+            connection.execute(
+                "UPDATE exams SET title = ?, revision = revision + 1, updated_at = ?, data = ? WHERE id = ?",
+                (draft.title, updated_at, self._data(draft), exam_id))
+            return True
+
+    def used_problem_ids(self) -> set[int]:
+        """Problems referenced by any exam of any owner on this PC."""
+        with self._connection() as connection:
+            rows = connection.execute("SELECT data FROM exams").fetchall()
+        return {item["id"] for row in rows for item in json.loads(row["data"])["items"]}
 
     def delete(self, owner_id: str, exam_id: str) -> None:
         with self._connection() as connection:

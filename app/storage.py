@@ -477,6 +477,25 @@ def get_problem(problem_id: int) -> dict[str, Any]:
     return row_to_problem(row)
 
 
+def problem_contents(ids: list[int]) -> dict[int, dict[str, Any]]:
+    """Stored content by id, without the display-only math analysis."""
+    found: dict[int, dict[str, Any]] = {}
+    with connect() as conn:
+        for start in range(0, len(ids), 500):
+            batch = ids[start:start + 500]
+            marks = ",".join("?" for _ in batch)
+            for row in conn.execute(f"SELECT * FROM problems WHERE id IN ({marks})", batch):
+                item = {key: row[key] for key in (
+                    "source_type", "source_name", "source_page", "number", "subject", "unit", "tags",
+                    "title", "stem", "answer", "explanation", "problem_type")}
+                item["choices"] = json.loads(row["choices_json"] or "[]")
+                item["image_paths"] = json.loads(row["image_paths_json"] or "[]")
+                item["tables"] = json.loads(row["tables_json"] or "[]")
+                item["layout"] = json.loads(row["layout_json"] or "{}")
+                found[row["id"]] = item
+    return found
+
+
 def update_problem(problem_id: int, data: dict[str, Any]) -> dict[str, Any]:
     data = _normalize_problem_data(data)
     allowed = {
