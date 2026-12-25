@@ -507,7 +507,9 @@ class ExamSync:
                 self._error = "server"
             with self._wake:
                 if self._closed:
-                    return
+                    if self._due is None:
+                        return
+                    continue  # edited during that upload: send once more before quitting
                 if self._error in ("offline", "server") and self._due is None:
                     self._due = time.monotonic() + RETRY_DELAY
 

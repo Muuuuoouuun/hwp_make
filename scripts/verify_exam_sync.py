@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 
@@ -334,9 +335,34 @@ def verify_background():
     school.sync.touch()
     started = time.monotonic()
     assert school.sync.close(10) and time.monotonic() - started < 5, "closing sends at once"
-    exam_sync.UPLOAD_DELAY = saved
     home.run()
     assert home.exam(exam_id)["title"] == "닫기 직전"
+
+    # Edited while an upload is running, then closed: the second edit goes out too.
+    school.sync = exam_sync.ExamSync(school.exams, school.account)
+    on(school)
+    real, uploading, resume = school.sync._request, threading.Event(), threading.Event()
+
+    def slow(method, path, **options):
+        answer = real(method, path, **options)
+        if method == "PUT" and not uploading.is_set():
+            uploading.set()
+            assert resume.wait(5)
+        return answer
+
+    school.sync._request = slow
+    exam_sync.UPLOAD_DELAY = 0
+    school.update(exam_id, title="올리는 중")
+    school.sync.touch()
+    assert uploading.wait(5)
+    exam_sync.UPLOAD_DELAY = 60
+    school.update(exam_id, title="올리는 중에 고침")
+    school.sync.touch()
+    threading.Timer(0.2, resume.set).start()
+    assert school.sync.close(10)
+    exam_sync.UPLOAD_DELAY = saved
+    home.run()
+    assert home.exam(exam_id)["title"] == "올리는 중에 고침"
     print("PASS background: uploads after edits and before closing")
 
 

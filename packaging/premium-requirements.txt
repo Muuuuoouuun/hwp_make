@@ -1,0 +1,5 @@
+# requirements.lock.txt에 더해 Premium 설치판에만 필요한 패키지입니다(이용권 서명 확인).
+# 기본판은 이 파일을 설치하지 않습니다.
+cryptography==51.0.1
+cffi==2.1.1                 # cryptography
+pycparser==3.12             # cffi

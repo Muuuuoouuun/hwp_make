@@ -82,6 +82,8 @@ python scripts/manage_premium.py public-key
 
 서명 비밀키는 처음 쓸 때 데이터 폴더의 `premium_signing_key`에 만들어진다. 배포할 때는 `HWP_WEB_SIGNING_KEY`로 넣을 수 있다. **이 키를 잃어버리면 배포한 앱이 이용권을 확인하지 못한다.** DB와 별도로 안전하게 백업하고 저장소에 올리지 않는다. 앱 쪽 동작은 `premium_studio_implementation.md`에 있다.
 
+**시험지 동기화 저장소:** 시험지는 `web.sqlite3`의 `cloud_*` 표에, 그림은 데이터 폴더의 `exam_blobs/`에 계정별로 저장한다. 백업할 때 둘을 함께 보관해야 한다. 사용자는 **내 기기**에서 사용량을 보고 서버의 시험지를 모두 지울 수 있다.
+
 **Linux 배포 주의:** 2026-12-25 Linux(Python 3.13)에서 공개 `rhwp-python` 휠은 `undefined symbol: FT_Palette_Data_Get`로 불러오지 못해 PDF→HWPX 변환이 실패했다. 시스템 FreeType을 먼저 불러오면(`LD_PRELOAD=libfreetype.so.6`) 웹 검사 14개가 모두 통과한다. 서버 이미지에 FreeType 설치와 이 설정이 필요하다.
 
 ## 코드 위치
@@ -91,6 +93,7 @@ python scripts/manage_premium.py public-key
 - `app/web_worker.py`: 실행 감독, 취소·시간 제한·결과 게시·정리.
 - `app/web_convert.py`: 격리 프로세스에서 기존 변환 엔진 호출.
 - `app/web_devices.py`, `app/premium_lease.py`: 이용권·기기 연결과 서명.
+- `app/web_exams.py`: 동기화한 시험지와 그림.
 - `static/web/`: 로그인, 업로드, 작업 목록·상세, 기기 연결 화면.
 - `static/web/bugs.js`: 버그 신고 작성·접수 내역·답변 화면.
 - `scripts/manage_bug_reports.py`: 운영자용 신고 조회·상태·답변 관리.

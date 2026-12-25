@@ -1,4 +1,7 @@
-"""Create build-time icon and notices, never copy user data or installed fonts."""
+"""Create build-time icon and notices, never copy user data or installed fonts.
+
+Optional arguments: the build folder under tmp/ and the product name.
+"""
 from pathlib import Path
 import importlib.metadata as metadata
 import shutil
@@ -6,9 +9,10 @@ import sys
 from PIL import Image, ImageDraw
 
 root = Path(__file__).resolve().parent.parent
-licenses = root / "tmp" / "desktop-build" / "licenses"
+build, product = (sys.argv[1:3] + ["desktop-build", "HWP Make Basic"][len(sys.argv) - 1:])[:2]
+licenses = root / "tmp" / build / "licenses"
 licenses.mkdir(parents=True, exist_ok=True)
-notes = ["HWP Make Basic - bundled third-party components", ""]
+notes = [product + " - bundled third-party components", ""]
 for dist in sorted(metadata.distributions(), key=lambda x: x.metadata["Name"].lower()):
     name = dist.metadata["Name"]
     notes.append(f"{name} {dist.version}")
