@@ -1,7 +1,7 @@
 import { initSimpleHelp } from "./simple-help.js";
 
 import { createStudioViews } from "./studio-views.js?v=3";
-import { createExamSync, renderExamList } from "./premium-exams.js?v=2";
+import { createExamSync, renderExamList } from "./premium-exams.js?v=3";
 
 const DEFAULT_EXPORT_TITLE = "새 시험지";
 // 간단 변환이 인식 문항으로 HWPX를 만들 때 쓰는 서식(비 PDF 변환과 PDF 폴백이 함께 쓴다).
@@ -112,6 +112,11 @@ const els = {
   sessionSubmit: document.querySelector("#sessionSubmit"),
   sessionLogout: document.querySelector("#sessionLogout"),
   sessionResume: document.querySelector("#sessionResume"),
+  sessionRefresh: document.querySelector("#sessionRefresh"),
+  studioPlanLabel: document.querySelector("#studioPlanLabel"),
+  sessionLink: document.querySelector("#sessionLink"),
+  sessionLinkCode: document.querySelector("#sessionLinkCode"),
+  sessionLinkOpen: document.querySelector("#sessionLinkOpen"),
   examSaveStatus: document.querySelector("#examSaveStatus"),
   examSaveAnnounce: document.querySelector("#examSaveAnnounce"),
   examSaveRetry: document.querySelector("#examSaveRetry"),
@@ -3724,6 +3729,10 @@ function renderWorkspaceStage() {
     els.simpleStudioButton.disabled = !convertible || state.simpleConversionBusy || state.editorOpening || Boolean(state.recognitionController);
     els.simpleStudioButton.textContent = state.session.authenticated ? "문항 편집" : "로그인하고 문항 편집";
   }
+  if (els.studioPlanLabel && isOnlineAccount()) {
+    els.studioPlanLabel.textContent = state.session.premium_access ? "Premium" : "읽기 전용";
+    els.studioPlanLabel.title = state.session.account?.notice || "";
+  }
   if (els.sessionButton) els.sessionButton.textContent = state.session.authenticated ? state.session.user?.name || "내 계정" : "로그인";
   if (els.simpleRecognitionCount) {
     els.simpleRecognitionCount.textContent = recognized ? `${state.recognizedProblems.length}개 문항을 인식했습니다`
@@ -3757,7 +3766,104 @@ function hasSavedComposition() {
   } catch { return false; }
 }
 
+function isOnlineAccount() {
+  return state.session.mode === "online_account";
+}
+
+function premiumDate(seconds) {
+  const day = new Date(seconds * 1000);
+  return `${day.getFullYear()}년 ${day.getMonth() + 1}월 ${day.getDate()}일`;
+}
+
+// The online account signs in on the web, so this dialog shows a code instead of a password.
+function renderOnlineSession() {
+  const online = isOnlineAccount();
+  const authenticated = Boolean(state.session.authenticated);
+  const account = state.session.account || {};
+  els.sessionLink?.classList.add("hidden");
+  els.sessionRefresh?.classList.toggle("hidden", !online || !authenticated);
+  delete els.sessionLogout.dataset.confirm;
+  if (!online) return;
+  els.sessionPasswordField.classList.add("hidden");
+  els.sessionPassword.required = false;
+  els.sessionDescription.textContent = !authenticated
+    ? "문항 편집은 Premium 계정으로 로그인해야 쓸 수 있습니다. 기본 변환은 로그인 없이 쓸 수 있습니다."
+    : account.notice || (account.premium_until ? `Premium 이용 중입니다. ${premiumDate(account.premium_until)}까지 쓸 수 있습니다.` : "");
+  if (!authenticated) els.sessionSubmit.focus();
+}
+
+function stopSessionLink() {
+  clearTimeout(state.sessionLinkTimer);
+  state.sessionLinkTimer = null;
+  state.sessionLinkId = (state.sessionLinkId || 0) + 1;
+  els.sessionLink?.classList.add("hidden");
+}
+
+async function startSessionLink() {
+  stopSessionLink();
+  const run = state.sessionLinkId;
+  const link = await api("/api/session/link", { method: "POST" });
+  if (run !== state.sessionLinkId) return;
+  els.sessionLinkCode.textContent = link.code;
+  els.sessionLinkOpen.href = link.url;
+  els.sessionLink.classList.remove("hidden");
+  els.sessionSubmit.classList.add("hidden");
+  els.sessionLinkOpen.focus();
+  const deadline = Date.now() + link.expires_in * 1000;
+  const finish = (message) => {
+    stopSessionLink();
+    els.sessionSubmit.classList.remove("hidden");
+    els.sessionStatus.textContent = message;
+  };
+  const poll = async () => {
+    if (run !== state.sessionLinkId) return;
+    // Closing the dialog stops waiting; signing in again shows a new code.
+    if (els.sessionModal.classList.contains("hidden")) { stopSessionLink(); return; }
+    let result;
+    try { result = await api("/api/session/link/poll", { method: "POST" }); }
+    catch { result = { status: "pending", offline: true }; }
+    if (run !== state.sessionLinkId) return;
+    if (result.status === "approved") {
+      stopSessionLink();
+      state.sessionRequestId += 1;
+      state.session = result.session;
+      renderWorkspaceStage();
+      if (state.session.premium_access) closeModal(els.sessionModal);
+      else await openSessionDialog();
+      return;
+    }
+    if (result.status === "denied") { finish("웹에서 연결을 거절했습니다."); return; }
+    if (result.status === "expired" || Date.now() > deadline) {
+      finish("연결 코드가 만료되었습니다. 로그인을 다시 눌러 주세요.");
+      return;
+    }
+    els.sessionStatus.textContent = result.offline ? "로그인 서버에 연결하지 못했습니다. 다시 확인하는 중입니다." : "";
+    state.sessionLinkTimer = setTimeout(poll, link.interval * 1000);
+  };
+  state.sessionLinkTimer = setTimeout(poll, link.interval * 1000);
+}
+
+async function refreshPremium() {
+  if (state.sessionBusy) return;
+  state.sessionBusy = true;
+  els.sessionRefresh.disabled = true;
+  els.sessionStatus.textContent = "";
+  try {
+    state.sessionRequestId += 1;
+    state.session = await api("/api/session/refresh", { method: "POST" });
+    renderWorkspaceStage();
+    if (state.session.authenticated) renderOnlineSession();
+    else await openSessionDialog();
+  } catch (error) {
+    els.sessionStatus.textContent = friendlyErrorMessage(error);
+  } finally {
+    state.sessionBusy = false;
+    els.sessionRefresh.disabled = false;
+  }
+}
+
 async function openSessionDialog() {
+  stopSessionLink();
   els.sessionStatus.textContent = "";
   els.sessionPassword.value = "";
   els.sessionSubmit.disabled = true;
@@ -3777,6 +3883,7 @@ async function openSessionDialog() {
     els.sessionLogout.classList.toggle("hidden", !authenticated);
     els.sessionResume.classList.toggle("hidden", !authenticated);
     (authenticated ? els.sessionClose : setup ? els.sessionName : els.sessionPassword).focus();
+    renderOnlineSession();
   } catch (error) {
     els.sessionStatus.textContent = friendlyErrorMessage(error);
   } finally {
@@ -3794,6 +3901,10 @@ async function authenticateLocalSession(event) {
   els.sessionSubmit.disabled = true;
   els.sessionStatus.textContent = "";
   try {
+    if (isOnlineAccount()) {
+      await startSessionLink();
+      return;
+    }
     const setup = Boolean(state.session.setup_required);
     const payload = { password: els.sessionPassword.value };
     if (setup) payload.name = els.sessionName.value.trim();
@@ -3824,8 +3935,15 @@ async function logoutLocalSession() {
   }
   // Logging out clears this browser's copy, so the exam must be on the server first.
   if (!(await examSync.flush())) {
-    els.sessionStatus.textContent = "시험지 변경을 저장하지 못했습니다. 위쪽 저장 상태를 확인한 뒤 로그아웃해 주세요.";
-    return;
+    // Without a current plan saving cannot succeed, so logging out must stay possible.
+    const locked = isOnlineAccount() && !state.session.premium_access;
+    if (!locked || els.sessionLogout.dataset.confirm !== "yes") {
+      if (locked) els.sessionLogout.dataset.confirm = "yes";
+      els.sessionStatus.textContent = locked
+        ? "이용권이 없어 시험지 변경을 저장하지 못했습니다. 로그아웃을 한 번 더 누르면 이 변경을 버립니다."
+        : "시험지 변경을 저장하지 못했습니다. 위쪽 저장 상태를 확인한 뒤 로그아웃해 주세요.";
+      return;
+    }
   }
   state.sessionBusy = true;
   els.sessionLogout.disabled = true;
@@ -3834,7 +3952,7 @@ async function logoutLocalSession() {
     state.sessionRequestId += 1;
     state.recognitionController?.abort();
     state.recognitionRequestId += 1;
-    state.session = { authenticated: false, user: null, setup_required: false };
+    state.session = { ...(isOnlineAccount() ? { mode: "online_account" } : {}), authenticated: false, user: null, setup_required: false };
     state.workspaceStage = "input";
     state.basket = [];
     state.problems = [];
@@ -4514,6 +4632,7 @@ els.editorSessionButton?.addEventListener("click", openSessionDialog);
 els.sessionForm?.addEventListener("submit", authenticateLocalSession);
 els.sessionClose?.addEventListener("click", () => closeModal(els.sessionModal));
 els.sessionLogout?.addEventListener("click", logoutLocalSession);
+els.sessionRefresh?.addEventListener("click", refreshPremium);
 els.sessionResume?.addEventListener("click", () => openExamList(els.sessionButton));
 els.studioMyExams?.addEventListener("click", () => openExamList(els.studioMyExams));
 els.examListClose?.addEventListener("click", () => closeModal(els.examListModal));
@@ -4777,6 +4896,10 @@ async function enterPremiumEditor({ resume = false } = {}) {
     await refreshSession();
     if (!state.session.authenticated) {
       await openSessionDialog();
+      return false;
+    }
+    if (isOnlineAccount() && !state.session.premium_access) {
+      await openSessionDialog(); // explains why, and offers a new check
       return false;
     }
     const capability = await api("/api/premium-capabilities");

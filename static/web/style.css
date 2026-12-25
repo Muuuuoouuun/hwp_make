@@ -940,3 +940,56 @@ footer {
     scroll-behavior: auto !important;
   }
 }
+.device-form {
+  margin-top: 20px;
+}
+.device-form label {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.device-form > div {
+  display: flex;
+  gap: 8px;
+}
+.device-form input {
+  flex: 1;
+  min-width: 0;
+  text-transform: uppercase;
+}
+.device-form input::placeholder {
+  text-transform: none;
+}
+.device-code-shown {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ink);
+}
+.device-plan {
+  margin: 24px 0 0;
+  line-height: 1.6;
+}
+.device-heading {
+  margin: 20px 0 0;
+  font-size: 15px;
+}
+.device-heading span {
+  font-weight: 400;
+  color: var(--muted);
+}
+.device-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.device-row p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}

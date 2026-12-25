@@ -44,7 +44,7 @@ function harness() {
     visibleModals: () => [], flushActiveDraft: async () => true, validateUploadSizes: () => true,
     showSimpleQuality() {}, showSimpleResult() {}, showSelectedFiles() {},
   });
-  for (const name of ["isPremiumWorkspace", "isPdfFile", "simpleFileExtension", "formatSimpleFileSize", "assignSingleFile",
+  for (const name of ["isOnlineAccount", "isPremiumWorkspace", "isPdfFile", "simpleFileExtension", "formatSimpleFileSize", "assignSingleFile",
     "setSimpleConversionStatus", "renderWorkspaceStage", "setSimpleFile", "recognizeSimpleFile",
     "refreshSession", "authenticateLocalSession", "enterPremiumEditor", "applyUiMode", "preferredDocumentFormat", "runSimpleConversion"]) {
     vm.runInContext(implementation(name), c);
@@ -85,6 +85,17 @@ async function run() {
   assert.equal(await c.enterPremiumEditor(), false);
   assert(c.calls.includes("login-dialog"));
   assert.equal(state.workspaceStage, "ready");
+
+  // Online account without a current plan: explain in the dialog, never open the editor.
+  const localApi = c.api, localSession = state.session;
+  state.session = { authenticated: true, mode: "online_account", premium_access: false };
+  c.api = async url => { assert.equal(url, "/api/session"); return state.session; };
+  c.calls.length = 0;
+  assert.equal(await c.enterPremiumEditor(), false);
+  assert.deepEqual(c.calls, ["login-dialog"]);
+  assert.equal(state.workspaceStage, "ready");
+  assert.equal(state.editorOpening, false);
+  c.api = localApi; state.session = localSession;
 
   els.sessionPassword.value = "local-password-2026";
   await c.authenticateLocalSession({ preventDefault() {} });

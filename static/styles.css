@@ -942,6 +942,12 @@ body[data-workspace-stage="input"] .simple-converter-card { border: 0; box-shado
 .session-dialog .settings-body > p { margin: 0 0 12px; color: #667085; font-size: 13px; line-height: 1.7; }
 .session-dialog .settings-actions { gap: 8px; flex-wrap: wrap; }
 #sessionStatus { color: #a2382c; }
+.session-dialog #sessionStatus:empty { padding: 0; background: none; }
+.session-dialog .settings-actions:not(:has(> :not(.hidden))) { display: none; }
+.session-link { display: grid; gap: 12px; justify-items: start; }
+.session-link p { margin: 0; color: #667085; font-size: 13px; line-height: 1.7; }
+.session-link strong { font-size: 26px; letter-spacing: .08em; }
+.session-link a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 8px; background: #2f56c7; color: #fff; font-weight: 600; text-decoration: none; }
 .simple-quality[data-tone="warning"] { color: #885b13; background: #fff8e8; border-radius: 8px; padding: 10px 12px; }
 .simple-result-actions, .simple-history-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .simple-result-actions { justify-content: center; margin-top: 12px; }

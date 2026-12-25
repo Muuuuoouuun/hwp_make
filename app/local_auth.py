@@ -119,13 +119,14 @@ class LocalWorkspaceAuth:
             "premium_access": authenticated,
         }
 
-    def require_user(self, request: Request | None) -> dict[str, str]:
+    def require_user(self, request: Request | None, *, premium: bool = True) -> dict[str, str]:
+        # Every local login may edit; ``premium`` matters only for online_account.
         state = self.status(request.cookies.get(COOKIE_NAME, "") if request else "")
         if not state["authenticated"]:
             raise _error(401, "login_required", "프리미엄 시험지 작업을 계속하려면 로그인해 주세요.")
         if request is not None and request.method not in {"GET", "HEAD", "OPTIONS"}:
             _check_same_origin(request)
-        return state["user"]
+        return {**state["user"], "owner": "local"}
 
     def _new_session(self, connection: sqlite3.Connection, previous: str = "") -> str:
         connection.execute("DELETE FROM sessions WHERE expires_at <= ?", (time.time(),))

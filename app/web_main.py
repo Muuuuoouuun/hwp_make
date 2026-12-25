@@ -29,6 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from .web_devices import MAX_DEVICES, DeviceLimit, Devices, LinkNotFound
 from .web_store import MAX_FILE, ROOT, Store
 from .web_worker import Worker
 
@@ -45,6 +46,25 @@ class Login(BaseModel):
 class Setup(Login):
     name: str = Field(min_length=1, max_length=60)
     token: str = Field(min_length=20, max_length=200)
+
+
+INSTALLATION = r"^[a-f0-9]{32}$"
+
+
+class DeviceStart(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    installation: str = Field(pattern=INSTALLATION)
+    name: str = Field(min_length=1, max_length=80)
+
+
+class DeviceCode(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    device_code: str = Field(min_length=20, max_length=200)
+
+
+class DeviceRenew(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    installation: str = Field(pattern=INSTALLATION)
 
 
 class ReportViewport(BaseModel):
@@ -152,6 +172,7 @@ def create_app(
         openapi_url=None,
     )
     app.state.store = store
+    devices = app.state.devices = Devices(store)
     app.add_middleware(BodyLimit)
 
     @app.middleware("http")
@@ -278,7 +299,82 @@ def create_app(
 
     @app.get("/api/me")
     def me(user=Depends(current_user)):
-        return {"user": user}
+        return {"user": user, "premium": devices.premium(user["id"])}
+
+    # --- linked desktop apps (Premium) ---
+
+    def limited(request: Request, bucket: str, limit: int):
+        client = request.client.host if request.client else "unknown"
+        if not store.rate_limit(f"{bucket}:{client}", limit):
+            raise HTTPException(
+                429, "요청이 많습니다. 15분 후 다시 시도해 주세요.", headers={"Retry-After": "900"}
+            )
+
+    def device_credential(authorization: str = Header(default="", max_length=300)):
+        scheme, _, credential = authorization.partition(" ")
+        return credential if scheme == "Bearer" else ""
+
+    @app.post("/api/device/start")
+    def device_start(payload: DeviceStart, request: Request):
+        # A whole school can share one address.
+        limited(request, "device-start", 60)
+        return {**devices.start(payload.installation, payload.name), "verification_url": origin + "/#device"}
+
+    @app.post("/api/device/token")
+    def device_token(payload: DeviceCode):
+        # The code is a 256-bit secret, so polling needs no separate limit.
+        return devices.collect(payload.device_code)
+
+    @app.post("/api/device/renew")
+    def device_renew(payload: DeviceRenew, credential: str = Depends(device_credential)):
+        renewed = devices.renew(credential, payload.installation)
+        if renewed is None:
+            # The app drops its login only on this exact code, never on a bare 401
+            # that a proxy or captive portal could also produce.
+            return JSONResponse(
+                {"detail": "이 기기의 연결이 해제되었습니다.", "code": "device_unlinked"}, status_code=401
+            )
+        return renewed
+
+    @app.post("/api/device/unlink")
+    def device_unlink(credential: str = Depends(device_credential)):
+        devices.unlink(credential)
+        return {"ok": True}
+
+    LINK_MISSING = "연결 코드를 찾을 수 없습니다. 앱에서 로그인을 다시 눌러 새 코드를 받아 주세요."
+
+    @app.get("/api/device-links/{code}")
+    def device_link(code: str, request: Request, user=Depends(current_user)):
+        limited(request, "device-code", 60)
+        try:
+            return devices.pending(code)
+        except LinkNotFound as exc:
+            raise HTTPException(404, LINK_MISSING) from exc
+
+    @app.post("/api/device-links/{code}/{decision}")
+    def decide_device_link(
+        code: str, decision: Literal["approve", "deny"], request: Request, user=Depends(current_user)
+    ):
+        limited(request, "device-code", 60)
+        try:
+            devices.decide(user["id"], code, decision == "approve")
+        except LinkNotFound as exc:
+            raise HTTPException(404, LINK_MISSING) from exc
+        except DeviceLimit as exc:
+            raise HTTPException(
+                409, f"기기는 {MAX_DEVICES}대까지 연결할 수 있습니다. 쓰지 않는 기기를 해제한 뒤 다시 눌러 주세요."
+            ) from exc
+        return {"ok": True}
+
+    @app.get("/api/devices")
+    def my_devices(user=Depends(current_user)):
+        return devices.list(user["id"])
+
+    @app.delete("/api/devices/{device_id}")
+    def remove_device(device_id: str, user=Depends(current_user)):
+        if not devices.remove(user["id"], device_id):
+            raise HTTPException(404, "기기를 찾을 수 없습니다.")
+        return {"ok": True}
 
     @app.post("/api/bug-reports", status_code=201)
     def submit_report(

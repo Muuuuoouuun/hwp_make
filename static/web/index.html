@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/web-static/style.css" />
     <script src="/web-static/app.js" defer></script>
     <script src="/web-static/bugs.js" defer></script>
+    <script src="/web-static/devices.js" defer></script>
   </head>
   <body>
     <a class="skip" href="#main">본문으로 이동</a>
@@ -19,6 +20,7 @@
       >
       <nav id="navigation" hidden aria-label="주 메뉴">
         <a href="#jobs">내 작업</a>
+        <button id="open-devices" class="plain" type="button">내 기기</button>
         <button id="open-bug-report" class="plain" type="button">
           버그 신고
         </button>
@@ -215,6 +217,48 @@
       </div>
       <div id="detail-content"></div>
       <p id="detail-error" class="error" role="alert" hidden></p>
+    </dialog>
+    <dialog id="device-dialog" aria-labelledby="device-title">
+      <div class="dialog-heading">
+        <h2 id="device-title">Premium과 내 기기</h2>
+        <button
+          id="close-devices"
+          class="plain close"
+          type="button"
+          aria-label="내 기기 닫기"
+        >
+          닫기
+        </button>
+      </div>
+      <p id="device-feedback" class="message" role="status" hidden></p>
+      <p id="device-error" class="error" role="alert" hidden></p>
+      <form id="device-form" class="device-form">
+        <label for="device-code">앱 화면에 보이는 연결 코드</label>
+        <div>
+          <input
+            id="device-code"
+            required
+            maxlength="12"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            placeholder="ABCD-EFGH"
+          /><button class="outline" type="submit">확인</button>
+        </div>
+      </form>
+      <section id="device-request" class="notices" aria-label="연결 요청" hidden>
+        <strong id="device-request-name"></strong>
+        <p>이 기기의 앱에서 로그인을 요청했어요. 앱 화면의 코드와 같은지 확인해 주세요.</p>
+        <p id="device-request-code" class="device-code-shown"></p>
+        <p>직접 요청하지 않았다면 거절해 주세요. 승인하면 그 기기에서 내 이용권을 쓸 수 있습니다.</p>
+        <div class="detail-actions">
+          <button id="device-approve" class="primary" type="button">이 기기 승인</button>
+          <button id="device-deny" class="plain danger" type="button">거절</button>
+        </div>
+      </section>
+      <p id="device-plan" class="device-plan"></p>
+      <h3 class="device-heading">연결한 앱 <span id="device-count"></span></h3>
+      <div id="device-list"></div>
     </dialog>
     <dialog id="bug-dialog" aria-labelledby="bug-title">
       <div class="dialog-heading">

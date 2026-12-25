@@ -97,7 +97,8 @@ export function createExamSync({ api, snapshot, onStatus, onConflict, delay = 80
           onConflict(error.detail?.exam || null);
         } else {
           failed = true;
-          onStatus("error", error.status === 401 ? "로그인이 만료되어 저장하지 못했습니다" : "저장하지 못했습니다");
+          onStatus("error", error.status === 401 ? "로그인이 만료되어 저장하지 못했습니다"
+            : error.status === 403 ? "이용권을 확인하지 못해 저장하지 못했습니다" : "저장하지 못했습니다");
         }
         return false;
       } finally {

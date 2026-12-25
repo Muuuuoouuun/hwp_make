@@ -33,6 +33,7 @@ from . import (
     hwpx_writer_v2,
     importers,
     local_auth,
+    online_account,
     pdf_layout_fidelity,
     pdf_layout_writer,
     premium_exams,
@@ -70,12 +71,13 @@ app = FastAPI(title="HWP Make", version="0.1.0")
 storage.init_db()
 ai_api.initialize_ai_runtime()
 app.include_router(ai_api.router)
-_LOCAL_AUTH = local_auth.LocalWorkspaceAuth(storage.DATA_DIR)
+# With HWP_MAKE_ACCOUNT_SERVER set, Premium uses the web account and a signed lease;
+# otherwise it stays the single-owner local preview login.
+_LOCAL_AUTH = online_account.from_environment(storage.DATA_DIR) or local_auth.LocalWorkspaceAuth(storage.DATA_DIR)
 app.include_router(_LOCAL_AUTH.router())
-# Kept apart from the shared problem DB. The single local owner is "local"; a web
-# server passes its account id instead.
+# Kept apart from the shared problem DB. The owner comes from the login: "local" for
+# the single local owner, or the web account id.
 _EXAMS = premium_exams.ExamStore(storage.DATA_DIR / "premium_exams.sqlite3")
-_LOCAL_OWNER = "local"
 
 
 app.add_middleware(RequestBodyLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
@@ -846,12 +848,13 @@ def index() -> FileResponse:
 @app.get("/api/premium-capabilities")
 def premium_capabilities() -> dict[str, Any]:
     """Describe this local development slice without inventing paid access."""
-    return {"available": True, "mode": "local_preview", "billing_enabled": False}
+    online = isinstance(_LOCAL_AUTH, online_account.OnlineAccount)
+    return {"available": True, "mode": "online_account" if online else "local_preview", "billing_enabled": False}
 
 
 def _exam_or_404(call, *args):
     try:
-        return call(_LOCAL_OWNER, *args)
+        return call(*args)
     except premium_exams.ExamNotFound as exc:
         raise HTTPException(status_code=404, detail={
             "code": "exam_not_found", "message": "시험지를 찾을 수 없습니다. 목록을 새로고침해 주세요."}) from exc
@@ -859,27 +862,27 @@ def _exam_or_404(call, *args):
 
 @app.get("/api/exams")
 def list_exams(request: Request) -> dict[str, Any]:
-    _LOCAL_AUTH.require_user(request)
-    return {"exams": _EXAMS.list_exams(_LOCAL_OWNER)}
+    owner = _LOCAL_AUTH.require_user(request, premium=False)["owner"]
+    return {"exams": _EXAMS.list_exams(owner)}
 
 
 @app.post("/api/exams", status_code=201)
 def create_exam(draft: premium_exams.ExamDraft, request: Request) -> dict[str, Any]:
-    _LOCAL_AUTH.require_user(request)
-    return _EXAMS.create(_LOCAL_OWNER, draft)
+    return _EXAMS.create(_LOCAL_AUTH.require_user(request)["owner"], draft)
 
 
 @app.get("/api/exams/{exam_id}")
 def get_exam(exam_id: str, request: Request) -> dict[str, Any]:
-    _LOCAL_AUTH.require_user(request)
-    return _exam_or_404(_EXAMS.get, exam_id)
+    # Reading and deleting one's own exams outlives the subscription.
+    owner = _LOCAL_AUTH.require_user(request, premium=False)["owner"]
+    return _exam_or_404(_EXAMS.get, owner, exam_id)
 
 
 @app.put("/api/exams/{exam_id}")
 def update_exam(exam_id: str, update: premium_exams.ExamUpdate, request: Request) -> dict[str, Any]:
-    _LOCAL_AUTH.require_user(request)
+    owner = _LOCAL_AUTH.require_user(request)["owner"]
     try:
-        return _exam_or_404(_EXAMS.update, exam_id, update)
+        return _exam_or_404(_EXAMS.update, owner, exam_id, update)
     except premium_exams.ExamConflict as exc:
         raise HTTPException(status_code=409, detail={
             "code": "exam_conflict",
@@ -890,15 +893,14 @@ def update_exam(exam_id: str, update: premium_exams.ExamUpdate, request: Request
 
 @app.delete("/api/exams/{exam_id}")
 def delete_exam(exam_id: str, request: Request) -> dict[str, Any]:
-    _LOCAL_AUTH.require_user(request)
-    _exam_or_404(_EXAMS.delete, exam_id)
+    owner = _LOCAL_AUTH.require_user(request, premium=False)["owner"]
+    _exam_or_404(_EXAMS.delete, owner, exam_id)
     return {"deleted": exam_id}
 
 
 @app.post("/api/exams/{exam_id}/duplicate", status_code=201)
 def duplicate_exam(exam_id: str, request: Request) -> dict[str, Any]:
-    _LOCAL_AUTH.require_user(request)
-    return _exam_or_404(_EXAMS.duplicate, exam_id)
+    return _exam_or_404(_EXAMS.duplicate, _LOCAL_AUTH.require_user(request)["owner"], exam_id)
 
 
 @app.get("/api/health")
